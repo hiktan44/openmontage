@@ -2,9 +2,9 @@
 
 llm:
   provider: anthropic            # anthropic | openai | gemini | openrouter | ollama | mistral | minimax
-  model: null                    # null = use provider default
-  temperature: 0.7
-  max_tokens: 4096
+  model: null                    # null = use provider default (e.g. gemini-4-neon for gemini, google/gemini-4-neon for openrouter)
+  temperature: 0.7               # ignored/omitted for Gemini 4 models
+  max_tokens: 4096               # use >= 8192 (e.g. 32768) for Gemini 4 models
 
 budget:
   mode: warn                     # observe | warn | cap

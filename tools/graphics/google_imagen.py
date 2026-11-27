@@ -1,8 +1,14 @@
-"""Google Imagen image generation via Gemini API."""
+"""Google Nano Banana image generation via Gemini generateContent API.
+
+Replaces the shut-down Imagen 3/4 `:predict` endpoint with the Nano Banana
+model family (`gemini-nano-banana-2.1`, `gemini-3-pro-image`,
+`gemini-3.1-flash-lite-image`) via `:generateContent`.
+"""
 
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import time
 from pathlib import Path
@@ -35,6 +41,57 @@ ASPECT_RATIOS = {
     "16:9": (1344, 768),
 }
 
+_DEFAULT_MODEL = "gemini-nano-banana-2.1"
+_SUPPORTED_MODELS = [
+    "gemini-nano-banana-2.1",
+    "gemini-3-pro-image",
+    "gemini-3.1-flash-lite-image",
+]
+_FALLBACK_ORDER = (
+    "gemini-nano-banana-2.1",
+    "gemini-3-pro-image",
+    "gemini-3.1-flash-lite-image",
+)
+_LEGACY_MODEL_ALIASES = {
+    "imagen-4.0-generate-001": "gemini-nano-banana-2.1",
+    "imagen-4.0-fast-generate-001": "gemini-3.1-flash-lite-image",
+    "imagen-4.0-ultra-generate-001": "gemini-3-pro-image",
+    "gemini-3-pro-image-preview": "gemini-3-pro-image",
+    "gemini-3.1-flash-image": "gemini-nano-banana-2.1",
+    "gemini-2.5-flash-image": "gemini-nano-banana-2.1",
+}
+
+
+def _resolve_model(requested: str | None) -> str:
+    """Resolve model name with GEMINI_IMAGE_MODEL override and legacy alias mapping."""
+    candidate = requested or os.environ.get("GEMINI_IMAGE_MODEL") or _DEFAULT_MODEL
+    if candidate in _LEGACY_MODEL_ALIASES:
+        return _LEGACY_MODEL_ALIASES[candidate]
+    if candidate.startswith("imagen-"):
+        return _DEFAULT_MODEL
+    return candidate
+
+
+def _model_fallback_chain(primary: str) -> list[str]:
+    """Build ordered fallback chain starting with primary Nano Banana model."""
+    chain = [primary]
+    for fallback in _FALLBACK_ORDER:
+        if fallback not in chain:
+            chain.append(fallback)
+    return chain
+
+
+def _extract_image_parts(data: dict[str, Any]) -> list[str]:
+    """Extract base64-encoded image payloads from a generateContent response."""
+    images: list[str] = []
+    for candidate in data.get("candidates", []):
+        content = candidate.get("content") or {}
+        for part in content.get("parts", []):
+            inline = part.get("inlineData") or part.get("inline_data")
+            if isinstance(inline, dict) and inline.get("data"):
+                images.append(inline["data"])
+    return images
+
 
 def _dims_to_aspect_ratio(width: int, height: int) -> str:
     """Convert width/height to the nearest supported aspect ratio."""
@@ -51,7 +108,7 @@ def _dims_to_aspect_ratio(width: int, height: int) -> str:
 
 class GoogleImagen(BaseTool):
     name = "google_imagen"
-    version = "0.1.0"
+    version = "0.2.0"
     tier = ToolTier.GENERATE
     capability = "image_generation"
     provider = "google_imagen"
@@ -79,8 +136,8 @@ class GoogleImagen(BaseTool):
         "aspect_ratio": True,
     }
     best_for = [
-        "high-quality photorealistic images",
-        "Google ecosystem integration",
+        "high-quality photorealistic images and typography-rich posters",
+        "Google ecosystem integration (Nano Banana 2.1 / 3 Pro Image)",
         "fast generation with multiple aspect ratios",
     ]
     not_good_for = [
@@ -93,7 +150,7 @@ class GoogleImagen(BaseTool):
         "type": "object",
         "required": ["prompt"],
         "properties": {
-            "prompt": {"type": "string", "description": "Image description (max 480 tokens)"},
+            "prompt": {"type": "string", "description": "Image description"},
             "aspect_ratio": {
                 "type": "string",
                 "enum": ["1:1", "3:4", "4:3", "9:16", "16:9"],
@@ -110,13 +167,9 @@ class GoogleImagen(BaseTool):
             },
             "model": {
                 "type": "string",
-                "enum": [
-                    "imagen-4.0-generate-001",
-                    "imagen-4.0-fast-generate-001",
-                    "imagen-4.0-ultra-generate-001",
-                ],
-                "default": "imagen-4.0-generate-001",
-                "description": "Imagen model variant",
+                "enum": _SUPPORTED_MODELS,
+                "default": _DEFAULT_MODEL,
+                "description": "Google Nano Banana image generation model variant",
             },
             "number_of_images": {
                 "type": "integer",
@@ -146,11 +199,11 @@ class GoogleImagen(BaseTool):
         return ToolStatus.UNAVAILABLE
 
     def estimate_cost(self, inputs: dict[str, Any]) -> float:
-        model = inputs.get("model", "imagen-4.0-generate-001")
+        model = _resolve_model(inputs.get("model"))
         n = inputs.get("number_of_images", 1)
-        if "ultra" in model:
+        if model == "gemini-3-pro-image":
             return 0.06 * n
-        if "fast" in model:
+        if "flash-lite" in model:
             return 0.02 * n
         return 0.04 * n
 
@@ -184,11 +237,17 @@ class GoogleImagen(BaseTool):
         import requests
 
         start = time.time()
-        model = inputs.get("model", "imagen-4.0-generate-001")
+        requested_model = inputs.get("model")
+        primary_model = _resolve_model(requested_model)
         prompt = inputs["prompt"]
-
-        import logging
         logger = logging.getLogger(__name__)
+
+        if requested_model and requested_model != primary_model:
+            logger.info(
+                "google_imagen: remapped deprecated model %s to %s",
+                requested_model,
+                primary_model,
+            )
 
         # Resolve aspect ratio: explicit > derived from width/height > default
         if "aspect_ratio" in inputs:
@@ -203,74 +262,87 @@ class GoogleImagen(BaseTool):
         else:
             aspect_ratio = "1:1"
 
-        number_of_images = inputs.get("number_of_images", 1)
-
-        parameters: dict[str, Any] = {
-            "sampleCount": number_of_images,
-            "aspectRatio": aspect_ratio,
+        payload: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseModalities": ["IMAGE"],
+                "imageConfig": {
+                    "aspectRatio": aspect_ratio,
+                },
+            },
         }
 
-        if bearer_token:
-            location = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
-            url = (
-                f"https://{location}-aiplatform.googleapis.com/v1/projects/"
-                f"{project_id}/locations/{location}/publishers/google/models/"
-                f"{model}:predict"
+        location = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
+        used_model: str | None = None
+        image_payloads: list[str] = []
+        last_error: str | None = None
+
+        for candidate_model in _model_fallback_chain(primary_model):
+            if bearer_token:
+                url = (
+                    f"https://{location}-aiplatform.googleapis.com/v1/projects/"
+                    f"{project_id}/locations/{location}/publishers/google/models/"
+                    f"{candidate_model}:generateContent"
+                )
+                headers = {
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {bearer_token}",
+                }
+            else:
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{candidate_model}:generateContent"
+                )
+                headers = {
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                }
+
+            try:
+                response = requests.post(
+                    url,
+                    headers=headers,
+                    json=payload,
+                    timeout=120,
+                )
+                response.raise_for_status()
+                data = response.json()
+                image_payloads = _extract_image_parts(data)
+                if image_payloads:
+                    used_model = candidate_model
+                    break
+                last_error = f"No images returned from {candidate_model}"
+                logger.warning("google_imagen: %s; trying fallback", last_error)
+            except Exception as exc:
+                last_error = f"{candidate_model}: {exc}"
+                logger.warning("google_imagen: generation failed on %s (%s); trying fallback", candidate_model, exc)
+
+        if not image_payloads or not used_model:
+            return ToolResult(
+                success=False,
+                error=f"Google Nano Banana image generation failed: {last_error or 'No images returned'}",
             )
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {bearer_token}",
-            }
-        else:
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{model}:predict"
-            )
-            headers = {
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            }
 
         try:
-            response = requests.post(
-                url,
-                headers=headers,
-                json={
-                    "instances": [{"prompt": prompt}],
-                    "parameters": parameters,
-                },
-                timeout=120,
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            predictions = data.get("predictions", [])
-            if not predictions:
-                return ToolResult(success=False, error="No images returned from Imagen API")
-
-            image_bytes = base64.b64decode(
-                predictions[0]["bytesBase64Encoded"]
-            )
-
+            image_bytes = base64.b64decode(image_payloads[0])
             output_path = Path(inputs.get("output_path", "generated_image.png"))
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_bytes(image_bytes)
-
-        except Exception as e:
-            return ToolResult(success=False, error=f"Imagen generation failed: {e}")
+        except Exception as exc:
+            return ToolResult(success=False, error=f"Failed to write generated image: {exc}")
 
         return ToolResult(
             success=True,
             data={
                 "provider": "google_imagen",
-                "model": model,
+                "model": used_model,
                 "prompt": prompt,
                 "aspect_ratio": aspect_ratio,
                 "output": str(output_path),
-                "images_generated": len(predictions),
+                "images_generated": len(image_payloads),
             },
             artifacts=[str(output_path)],
-            cost_usd=self.estimate_cost(inputs),
+            cost_usd=self.estimate_cost({**inputs, "model": used_model}),
             duration_seconds=round(time.time() - start, 2),
-            model=model,
+            model=used_model,
         )

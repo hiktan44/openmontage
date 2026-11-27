@@ -10,15 +10,21 @@ than the schema promised — a Decision-Communication / cost-accuracy violation.
 
 import pytest
 
+import tools.graphics.google_imagen as google_imagen
 import tools.video.higgsfield_video as higgsfield_video
 import tools.video.runway_video as runway_video
+from tools.graphics.google_imagen import GoogleImagen
 from tools.video.higgsfield_video import HiggsFieldVideo
 from tools.video.runway_video import RunwayVideo
 
 
 @pytest.mark.parametrize(
     "tool_cls, module",
-    [(RunwayVideo, runway_video), (HiggsFieldVideo, higgsfield_video)],
+    [
+        (RunwayVideo, runway_video),
+        (HiggsFieldVideo, higgsfield_video),
+        (GoogleImagen, google_imagen),
+    ],
 )
 def test_default_model_constant_matches_schema(tool_cls, module):
     # `execute()` reads `model` via `_DEFAULT_MODEL`; locking the constant to the
@@ -27,7 +33,7 @@ def test_default_model_constant_matches_schema(tool_cls, module):
     assert module._DEFAULT_MODEL == schema_default
 
 
-@pytest.mark.parametrize("tool_cls", [RunwayVideo, HiggsFieldVideo])
+@pytest.mark.parametrize("tool_cls", [RunwayVideo, HiggsFieldVideo, GoogleImagen])
 def test_estimate_default_model_matches_schema(tool_cls):
     tool = tool_cls()
     schema_default = tool.input_schema["properties"]["model"]["default"]
