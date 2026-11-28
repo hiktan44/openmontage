@@ -198,6 +198,7 @@ if (cmd === "overlay") {
   const target = pos[1];
   const b64 = execFileSync("base64", ["-i", img]).toString().replace(/\n/g, "");
   const mime = img.match(/\.png$/i) ? "image/png" : "image/jpeg";
+  const model = process.env.GEMINI_TEXT_MODEL || "gemini-4-hydrogen";
   const body = {
     contents: [
       {
@@ -209,13 +210,26 @@ if (cmd === "overlay") {
         ],
       },
     ],
-    generationConfig: { temperature: 0, response_mime_type: "application/json" },
+    generationConfig: {
+      response_mime_type: "application/json",
+      maxOutputTokens: 8192,
+      thinkingConfig: { thinkingLevel: "LOW" },
+    },
   };
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${key}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
   );
-  const t = (await res.json()).candidates[0].content.parts[0].text;
+  if (!res.ok) {
+    console.error(`Gemini API error (${res.status}): ${await res.text()}`);
+    process.exit(1);
+  }
+  const payload = await res.json();
+  const parts = payload.candidates?.[0]?.content?.parts || [];
+  const t = parts
+    .filter((p) => !p.thought && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("");
   let bb = JSON.parse(t.match(/\{[\s\S]*\}/)[0]).box_2d;
   if (Array.isArray(bb[0])) bb = bb[0];
   const s = Math.max(...bb) > 1.5 ? 1000 : 1;

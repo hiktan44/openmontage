@@ -245,12 +245,12 @@ Doubao Speech 2.0 is billed by character package or usage in Volcengine. OpenMon
 
 ---
 
-### Google — TTS + Imagen (Shared Key)
+### Google — TTS + Nano Banana Image Generation (Shared Key)
 
-> **One key, two tools.** Google Cloud TTS has 700+ voices in 50+ languages — the strongest localization option. Imagen 4 generates high-quality images.
+> **One key, two tools.** Google Cloud TTS has 700+ voices in 50+ languages — the strongest localization option. Google Nano Banana (`gemini-nano-banana-2.1`, `gemini-3-pro-image`, `gemini-3.1-flash-lite-image`) replaces the shut-down Imagen 3/4 `:predict` endpoint via `:generateContent`.
 
 **Tools unlocked:** `google_tts`, `google_imagen`
-**Env var:** `GOOGLE_API_KEY`
+**Env var:** `GOOGLE_API_KEY` (or `GEMINI_API_KEY`; optional `GEMINI_IMAGE_MODEL` override)
 
 #### Setup
 
@@ -265,7 +265,7 @@ Doubao Speech 2.0 is billed by character package or usage in Volcengine. OpenMon
 2. Click **Enable**
 3. Make sure your API key's restrictions allow the Text-to-Speech API
 
-**For Imagen**, enable the Generative Language API:
+**For Google Image Generation (Nano Banana)**, enable the Generative Language API:
 1. Visit [console.cloud.google.com/apis/library/generativelanguage.googleapis.com](https://console.cloud.google.com/apis/library/generativelanguage.googleapis.com)
 2. Click **Enable**
 
@@ -281,17 +281,17 @@ Doubao Speech 2.0 is billed by character package or usage in Volcengine. OpenMon
 
 The free tiers apply *independently* — you get 1M Standard AND 1M WaveNet AND 1M Neural2 characters per month free. That's roughly 250+ minutes of narration per month at zero cost.
 
-#### Google Imagen Pricing
+#### Google Nano Banana Image Pricing (`google_imagen` tool)
 
-| Model | Price per image |
-|-------|----------------|
-| Imagen 4 Fast | $0.02 |
-| Imagen 4 Standard | $0.04 |
-| Imagen 4 Ultra | $0.06 |
+> **Note:** Imagen 3/4 (`imagen-3*`, `imagen-4*`) were shut down by Google. The `google_imagen` tool now uses the Nano Banana family via `:generateContent` and automatically remaps legacy `imagen-*` names.
 
-**Free tier for Imagen:** None. Paid tier only.
+| Model | Role | Approx. price per image |
+|-------|------|-------------------------|
+| `gemini-3.1-flash-lite-image` | Ultra-low-latency / high-volume 1K | $0.02 |
+| `gemini-nano-banana-2.1` (default) | General images, slides, typography posters | $0.04 |
+| `gemini-3-pro-image` (fallback) | Studio 4K, brand-consistent editing | $0.06 |
 
-**New account bonus:** Google Cloud offers **$300 in free credits** for new accounts (90-day trial), applicable to both TTS and Imagen.
+**New account bonus:** Google Cloud offers **$300 in free credits** for new accounts (90-day trial), applicable to both TTS and image generation.
 
 #### Google TTS Voice Types
 
